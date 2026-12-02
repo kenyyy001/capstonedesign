@@ -215,16 +215,11 @@ class FollowControllerNode(Node):
         self.out_cmd[2] = self.ramp(self.out_cmd[2], cmd.angular.z, self.accel_strafe, dt)
         cmd.linear.x, cmd.linear.y, cmd.angular.z = self.out_cmd
 
-        self.cmd_pub.publish(cmd)
+        self.cmd_pub.publish(cmd)   
 
         if state != self.last_state:
             self.get_logger().info(f'Status: {state}')
             self.last_state = state
-
-        else:
-            self.reset_tracking()
-
-        self.cmd_pub.publish(cmd)
 
         if state != self.last_state:
             self.get_logger().info(f'Status: {state}')
