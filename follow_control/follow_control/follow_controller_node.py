@@ -170,14 +170,14 @@ class FollowControllerNode(Node):
             offset_raw = self.position.x - self.offset_bias
             distance = self.position.y
 
-        if not self.filter_ready:
-            self.filtered_offset = offset_raw
-            self.filter_ready = True
-            self.new_sample = False
-        elif self.new_sample:
-            self.new_sample = False
-            a = self.smoothing_alpha
-            self.filtered_offset = a * offset_raw + (1.0 - a) * self.filtered_offset
+            if not self.filter_ready:
+                self.filtered_offset = offset_raw
+                self.filter_ready = True
+                self.new_sample = False
+            elif self.new_sample:
+                self.new_sample = False
+                a = self.smoothing_alpha
+                self.filtered_offset = a * offset_raw + (1.0 - a) * self.filtered_offset
 
             if 0.0 < distance <= self.max_valid_distance:
                 cmd.linear.x = self.compute_forward(distance)
@@ -185,18 +185,40 @@ class FollowControllerNode(Node):
                 cmd.angular.z = (self.compute_yaw(self.filtered_offset)
                                 if self.enable_yaw else 0.0)
 
-                t = now.nanoseconds * 1e-9
-                dt = 0.05 if self.last_tick is None else min(max(t - self.last_tick, 0.0), 0.2)
-                self.last_tick = t
-                self.out_cmd[0] = self.ramp(self.out_cmd[0], cmd.linear.x, self.accel_lin, dt)
-                self.out_cmd[1] = self.ramp(self.out_cmd[1], cmd.linear.y, self.accel_strafe, dt)
-                self.out_cmd[2] = self.ramp(self.out_cmd[2], cmd.angular.z, self.accel_strafe, dt)
-                cmd.linear.x, cmd.linear.y, cmd.angular.z = self.out_cmd
-
                 self.last_cmd = (cmd.linear.x, cmd.linear.y, cmd.angular.z)
                 self.last_seen = now
                 state = (f'MENGIKUTI (jarak_state={self.distance_state}, '
                         f'strafe={cmd.linear.y:.2f}, yaw={cmd.angular.z:.2f})')
+
+        elif self.last_seen is not None:
+            age = (now - self.last_seen).nanoseconds * 1e-9
+            if age < self.lost_hold:
+                taper = min(self.lost_taper, self.lost_hold)
+                full_until = self.lost_hold - taper
+                f = 1.0 if age <= full_until else (self.lost_hold - age) / taper
+                cmd.linear.x = self.last_cmd[0] * f
+                cmd.linear.y = 0.0
+                cmd.angular.z = self.last_cmd[2] * f
+                state = 'HOLD (marker hilang sesaat)'
+            else:
+                self.reset_tracking()
+        else:
+            self.reset_tracking()
+
+        # pembatas laju untuk SEMUA cabang (mengikuti, hold, hilang)
+        t = now.nanoseconds * 1e-9
+        dt = 0.05 if self.last_tick is None else min(max(t - self.last_tick, 0.0), 0.2)
+        self.last_tick = t
+        self.out_cmd[0] = self.ramp(self.out_cmd[0], cmd.linear.x, self.accel_lin, dt)
+        self.out_cmd[1] = self.ramp(self.out_cmd[1], cmd.linear.y, self.accel_strafe, dt)
+        self.out_cmd[2] = self.ramp(self.out_cmd[2], cmd.angular.z, self.accel_strafe, dt)
+        cmd.linear.x, cmd.linear.y, cmd.angular.z = self.out_cmd
+
+        self.cmd_pub.publish(cmd)
+
+        if state != self.last_state:
+            self.get_logger().info(f'Status: {state}')
+            self.last_state = state
 
         elif self.last_seen is not None:
             age = (now - self.last_seen).nanoseconds * 1e-9
