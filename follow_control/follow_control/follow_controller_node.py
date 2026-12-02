@@ -11,18 +11,18 @@ class FollowControllerNode(Node):
         super().__init__('follow_controller_node')
 
         self.declare_parameter('kp_yaw', 1.0)
-        self.declare_parameter('offset_enter', 0.18)
-        self.declare_parameter('offset_exit', 0.08)
+        self.declare_parameter('offset_enter', 0.25)
+        self.declare_parameter('offset_exit', 0.15)
         self.declare_parameter('offset_smoothing_alpha', 0.3)
         self.declare_parameter('max_yaw', 0.6)
         self.declare_parameter('min_yaw_command', 0.22)
         self.declare_parameter('offset_bias', 0.0)
         self.declare_parameter('yaw_deadband', 0.10)
 
-        self.declare_parameter('kp_strafe', 0.5)
+        self.declare_parameter('kp_strafe', 0.8)
         self.declare_parameter('strafe_deadband', 0.08)   # mati dekat tengah
         self.declare_parameter('max_strafe', 0.20)
-        self.declare_parameter('min_strafe_command', 0.08)
+        self.declare_parameter('min_strafe_command', 0.0)
 
         self.declare_parameter('far_threshold_m', 0.3)
         self.declare_parameter('near_threshold_m', 0.2)
@@ -119,6 +119,7 @@ class FollowControllerNode(Node):
         return max(-self.max_yaw, min(self.max_yaw, v))
 
     def compute_strafe(self, e):
+        # zona lurus: |e| < offset_enter -> tidak bergeser sama sekali
         if self.is_turning:
             if abs(e) < self.offset_exit:
                 self.is_turning = False
@@ -126,9 +127,9 @@ class FollowControllerNode(Node):
             self.is_turning = True
         if not self.is_turning:
             return 0.0
-        u = self.soft_deadband(e, self.strafe_deadband)
+        u = self.soft_deadband(e, self.offset_exit)   # kontinu menuju 0 di offset_exit
         v = -self.kp_strafe * u
-        if v != 0.0:
+        if v != 0.0 and self.min_strafe_command > 0.0:
             v = math.copysign(max(abs(v), self.min_strafe_command), v)
         return max(-self.max_strafe, min(self.max_strafe, v))
 
@@ -220,18 +221,6 @@ class FollowControllerNode(Node):
             self.get_logger().info(f'Status: {state}')
             self.last_state = state
 
-        elif self.last_seen is not None:
-            age = (now - self.last_seen).nanoseconds * 1e-9
-            if age < self.lost_hold:
-                taper = min(self.lost_taper, self.lost_hold)
-                full_until = self.lost_hold - taper
-                f = 1.0 if age <= full_until else (self.lost_hold - age) / taper
-                cmd.linear.x = self.last_cmd[0] * f
-                cmd.linear.y = 0.0
-                cmd.angular.z = self.last_cmd[2] * f
-                state = 'HOLD (marker hilang sesaat)'
-            else:
-                self.reset_tracking()
         else:
             self.reset_tracking()
 
