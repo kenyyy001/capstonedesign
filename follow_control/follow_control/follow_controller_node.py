@@ -38,6 +38,17 @@ class FollowControllerNode(Node):
         self.declare_parameter('accel_lin', 1.0)
         self.declare_parameter('accel_strafe', 0.6)
         self.declare_parameter('decel_factor', 2.5)
+        self.declare_parameter('ki_strafe', 0.3)
+        self.declare_parameter('kd_strafe', 0.04)
+        self.declare_parameter('i_limit', 0.08)          # batas kontribusi integral (satuan cmd)
+        self.ki_strafe = self.get_parameter('ki_strafe').value
+        self.kd_strafe = self.get_parameter('kd_strafe').value
+        self.i_limit = self.get_parameter('i_limit').value
+        self.strafe_i = 0.0
+        self.prev_u = 0.0
+        self.d_filt = 0.0
+        self.pid_t = None
+        self.new_sample = False
         self.accel_lin = self.get_parameter('accel_lin').value
         self.accel_strafe = self.get_parameter('accel_strafe').value
         self.decel_factor = self.get_parameter('decel_factor').value
@@ -119,19 +130,44 @@ class FollowControllerNode(Node):
         return max(-self.max_yaw, min(self.max_yaw, v))
 
     def compute_strafe(self, e):
-        # zona lurus: |e| < offset_enter -> tidak bergeser sama sekali
+        t = self.get_clock().now().nanoseconds * 1e-9
+        dt = 0.05 if self.pid_t is None else min(max(t - self.pid_t, 0.001), 0.2)
+        self.pid_t = t
+
+        # gerbang zona lurus (hysteresis), tidak berubah
         if self.is_turning:
             if abs(e) < self.offset_exit:
                 self.is_turning = False
         elif abs(e) > self.offset_enter:
             self.is_turning = True
+            self.strafe_i = 0.0
+            self.prev_u = self.soft_deadband(e, self.offset_exit)   # cegah D kick
+            self.d_filt = 0.0
         if not self.is_turning:
+            self.strafe_i = 0.0
             return 0.0
-        u = self.soft_deadband(e, self.offset_exit)   # kontinu menuju 0 di offset_exit
-        v = -self.kp_strafe * u
-        if v != 0.0 and self.min_strafe_command > 0.0:
-            v = math.copysign(max(abs(v), self.min_strafe_command), v)
-        return max(-self.max_strafe, min(self.max_strafe, v))
+
+        u = self.soft_deadband(e, self.offset_exit)
+        if u == 0.0:
+            return 0.0
+
+        # I dengan batas (anti-windup)
+        self.strafe_i += u * dt
+        if self.ki_strafe > 0.0:
+            i_max = self.i_limit / self.ki_strafe
+            self.strafe_i = max(-i_max, min(i_max, self.strafe_i))
+
+        # D difilter
+        d_raw = (u - self.prev_u) / dt
+        self.prev_u = u
+        self.d_filt = 0.7 * self.d_filt + 0.3 * d_raw
+
+        pid = (self.kp_strafe * u + self.ki_strafe * self.strafe_i
+               + self.kd_strafe * self.d_filt)
+
+        sgn = -1.0 if u > 0 else 1.0            # offset + (kanan) -> linear.y negatif
+        mag = max(0.0, pid * (1.0 if u > 0 else -1.0))   # D tidak boleh membalik arah
+        return sgn * min(max(mag, self.min_strafe_command), self.max_strafe)
 
     def compute_forward(self, distance):
         if distance > self.far_threshold:
@@ -161,6 +197,9 @@ class FollowControllerNode(Node):
         self.filter_ready = False
         self.last_cmd = (0.0, 0.0, 0.0)
         self.last_seen = None
+        self.strafe_i = 0.0
+        self.prev_u = 0.0
+        self.d_filt = 0.0
 
     def control_loop(self):
         cmd = Twist()
