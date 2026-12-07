@@ -30,7 +30,7 @@ STREAM_W, STREAM_H = 640, 480
 JPEG_QUALITY = 60
 
 
-def lock_camera_exposure(dev, exposure_100us, logger):
+def lock_camera_exposure(dev, exposure_100us, gain, logger):
     """Kunci eksposur kamera lewat v4l2-ctl (satuan 100 us). Nama kontrol beda antar kernel."""
     if not isinstance(dev, str) or not dev.startswith('/dev/'):
         logger.warning('Eksposur tidak dikunci: camera_source bukan path /dev/videoX')
@@ -39,6 +39,7 @@ def lock_camera_exposure(dev, exposure_100us, logger):
         (('auto_exposure', 'exposure_auto'), 1),                    # 1 = manual
         (('exposure_dynamic_framerate',), 0),
         (('exposure_time_absolute', 'exposure_absolute'), exposure_100us),
+        (('gain',), gain),
     ]
     for names, value in controls:
         for name in names:
@@ -236,7 +237,8 @@ class ArucoLockNode(Node):
         self.declare_parameter('camera_fourcc', 'YUYV')
         self.declare_parameter('lock_grace_s', 0.25)       # toleransi hilang sesaat (anti-kedip target_locked)
         self.declare_parameter('lock_exposure', True)      # kunci eksposur kamera via v4l2-ctl
-        self.declare_parameter('exposure_time_abs', 100)   # satuan 100 us (100 = 10 ms)
+        self.declare_parameter('exposure_time_abs', 200)   # satuan 100 us (100 = 10 ms)
+        self.declare_parameter('camera_gain', 60)
         
         camera_source = self.get_parameter('camera_source').value
         self.frame_w = self.get_parameter('frame_width').value
@@ -255,6 +257,7 @@ class ArucoLockNode(Node):
         elif self.get_parameter('lock_exposure').value:
             lock_camera_exposure(camera_source,
                                  self.get_parameter('exposure_time_abs').value,
+                                 self.get_parameter('camera_gain').value,
                                  self.get_logger())
         self.last_seq = -1
         self._t_log = time.time()
