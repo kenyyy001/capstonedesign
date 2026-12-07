@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 import rclpy
 from rclpy.node import Node
+from rclpy.executors import ExternalShutdownException
 from std_msgs.msg import Bool
 from geometry_msgs.msg import Point
 import cv2
 import numpy as np
+import subprocess
 import threading
 import time
 import logging
@@ -21,10 +23,39 @@ frame_seq = 0
 stream_cond = threading.Condition()
 latest_jpeg = None
 latest_seq = 0
+last_client = 0.0          # waktu terakhir ada yang membuka stream (encode berhenti bila tidak ada)
 
-STREAM_FPS = 15
+STREAM_FPS = 10
 STREAM_W, STREAM_H = 640, 480
-JPEG_QUALITY = 80
+JPEG_QUALITY = 60
+
+
+def lock_camera_exposure(dev, exposure_100us, logger):
+    """Kunci eksposur kamera lewat v4l2-ctl (satuan 100 us). Nama kontrol beda antar kernel."""
+    if not isinstance(dev, str) or not dev.startswith('/dev/'):
+        logger.warning('Eksposur tidak dikunci: camera_source bukan path /dev/videoX')
+        return
+    controls = [
+        (('auto_exposure', 'exposure_auto'), 1),                    # 1 = manual
+        (('exposure_dynamic_framerate',), 0),
+        (('exposure_time_absolute', 'exposure_absolute'), exposure_100us),
+    ]
+    for names, value in controls:
+        for name in names:
+            try:
+                r = subprocess.run(['v4l2-ctl', '-d', dev, '-c', f'{name}={value}'],
+                                   capture_output=True, text=True, timeout=3)
+            except FileNotFoundError:
+                logger.warning('v4l2-ctl tidak ditemukan (sudo apt install v4l-utils)')
+                return
+            except Exception as exc:
+                logger.warning(f'v4l2-ctl {name} error: {exc}')
+                continue
+            if r.returncode == 0:
+                logger.info(f'Kamera: {name}={value}')
+                break
+        else:
+            logger.warning(f'Kontrol kamera {names[0]} tidak bisa diset (cek v4l2-ctl --list-ctrls)')
 
 
 def encoder_loop():
@@ -33,6 +64,9 @@ def encoder_loop():
     period = 1.0 / STREAM_FPS
     while True:
         t0 = time.time()
+        if time.time() - last_client > 3.0:     # tidak ada yang menonton -> hemat CPU
+            time.sleep(0.2)
+            continue
         with frame_lock:
             frame = output_frame
             seq = frame_seq
@@ -56,8 +90,10 @@ def encoder_loop():
             time.sleep(period - dt)
 
 def generate_mjpeg():
+    global last_client
     last = -1
     while True:
+        last_client = time.time()
         with stream_cond:
             stream_cond.wait_for(lambda: latest_seq != last, timeout=1.0)
             if latest_seq == last:
@@ -74,6 +110,8 @@ def video_route():
 
 @flask_app.route('/snapshot')
 def snapshot_route():
+    global last_client
+    last_client = time.time()
     with stream_cond:
         data = latest_jpeg
     if data is None:
@@ -85,6 +123,7 @@ def snapshot_route():
 
 @flask_app.route('/')
 def index_route():
+    # stream MJPEG langsung (lebih rendah latensi). Jika tersendat di browser, buka /poll
     return '''
     <!DOCTYPE html>
     <html>
@@ -97,10 +136,30 @@ def index_route():
         </style>
     </head>
     <body>
+        <img id="feed" src="/video">
+    </body>
+    </html>
+    '''
+
+
+@flask_app.route('/poll')
+def index_poll_route():
+    return '''
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>ArUco Lock - Visual (poll)</title>
+        <style>
+            body { margin: 0; padding: 0; background: black; }
+            img { display: block; width: 100vw; height: 100vh; object-fit: contain; }
+        </style>
+    </head>
+    <body>
         <img id="feed" src="/snapshot">
         <script>
             const img = document.getElementById('feed');
-            const POLL_INTERVAL_MS = 50;   // sedikit di atas periode STREAM_FPS server (1000/15 = 66ms)
+            const POLL_INTERVAL_MS = 50;   // sedikit di atas periode STREAM_FPS server
             function refresh() {
                 const next = new Image();
                 next.onload = () => {
@@ -175,6 +234,9 @@ class ArucoLockNode(Node):
         self.declare_parameter('target_marker_id', -1)
         self.declare_parameter('camera_focal_px', 600.0)
         self.declare_parameter('camera_fourcc', 'YUYV')
+        self.declare_parameter('lock_grace_s', 0.25)       # toleransi hilang sesaat (anti-kedip target_locked)
+        self.declare_parameter('lock_exposure', True)      # kunci eksposur kamera via v4l2-ctl
+        self.declare_parameter('exposure_time_abs', 100)   # satuan 100 us (100 = 10 ms)
         
         camera_source = self.get_parameter('camera_source').value
         self.frame_w = self.get_parameter('frame_width').value
@@ -182,6 +244,7 @@ class ArucoLockNode(Node):
         self.marker_size_m = self.get_parameter('marker_size_m').value
         self.target_marker_id = self.get_parameter('target_marker_id').value
         self.focal_px = self.get_parameter('camera_focal_px').value
+        self.lock_grace = self.get_parameter('lock_grace_s').value
 
         self.camera_fourcc = self.get_parameter('camera_fourcc').value
         self.grabber = LatestFrameCapture(camera_source, self.frame_w, self.frame_h, 30,
@@ -189,13 +252,23 @@ class ArucoLockNode(Node):
         self.get_logger().info(f'Kamera aktif: {self.grabber.info}')
         if not self.grabber.isOpened():
             self.get_logger().error(f'Kamera {camera_source} tidak bisa dibuka!')
+        elif self.get_parameter('lock_exposure').value:
+            lock_camera_exposure(camera_source,
+                                 self.get_parameter('exposure_time_abs').value,
+                                 self.get_logger())
         self.last_seq = -1
         self._t_log = time.time()
         self._n = 0
         self._acc = 0.0
+        self._miss = 0
+        self.last_found_t = 0.0
 
         self.aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         self.aruco_params = cv2.aruco.DetectorParameters()
+        self.aruco_params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        self.aruco_params.minDistanceToBorder = 0               # marker di tepi frame tetap terdeteksi
+        self.aruco_params.polygonalApproxAccuracyRate = 0.05    # lebih toleran marker miring/blur
+        self.aruco_params.maxErroneousBitsInBorderRate = 0.5
         self.detector = cv2.aruco.ArucoDetector(self.aruco_dict, self.aruco_params)
 
         self.locked_pub = self.create_publisher(Bool, '/vision/target_locked', 10)
@@ -218,14 +291,15 @@ class ArucoLockNode(Node):
 
         t0 = time.perf_counter()
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        corners, ids, _ = self.detector.detectMarkers(gray)
+        corners, ids, rejected = self.detector.detectMarkers(gray)
         self._acc += time.perf_counter() - t0
         self._n += 1
         now = time.time()
         if now - self._t_log >= 2.0:
             self.get_logger().info(
-                f'FPS proses={self._n / (now - self._t_log):.1f} | deteksi={1000 * self._acc / self._n:.1f} ms')
-            self._t_log, self._n, self._acc = now, 0, 0.0
+                f'FPS proses={self._n / (now - self._t_log):.1f} | deteksi={1000 * self._acc / self._n:.1f} ms'
+                f' | miss={100.0 * self._miss / self._n:.0f}%')
+            self._t_log, self._n, self._acc, self._miss = now, 0, 0.0, 0
 
         target_found = False
 
@@ -259,7 +333,8 @@ class ArucoLockNode(Node):
                     np.linalg.norm(marker_corners[i] - marker_corners[(i + 1) % 4])
                     for i in range(4)
                 ]
-                avg_side_px = float(np.mean(side_lengths))
+                # sisi terpanjang tidak menyusut saat marker miring/berputar
+                avg_side_px = float(np.max(side_lengths))
                 distance_m = (self.marker_size_m * self.focal_px) / avg_side_px if avg_side_px > 0 else 0.0
 
                 pts = marker_corners.astype(int)
@@ -280,6 +355,12 @@ class ArucoLockNode(Node):
                 pos_msg.z = 0.0
                 self.position_pub.publish(pos_msg)
 
+        # diagnosa: hitung frame gagal; kotak ungu = kandidat ada tapi bit gagal didecode
+        if self.locked_id is not None and not target_found:
+            self._miss += 1
+            if len(rejected) > 0:
+                cv2.aruco.drawDetectedMarkers(frame, rejected[:10], None, (255, 0, 255))
+
         status_text = f'Status: {"LOCKED" if target_found else "MENCARI..."}'
         status_color = (0, 255, 0) if target_found else (0, 165, 255)
         cv2.putText(frame, status_text, (10, 25),
@@ -288,8 +369,11 @@ class ArucoLockNode(Node):
             cv2.putText(frame, f'Target ID: {self.locked_id}', (10, 95),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
 
+        # toleransi hilang sesaat: target_locked tidak langsung False saat 1-2 frame meleset
+        if target_found:
+            self.last_found_t = now
         locked_msg = Bool()
-        locked_msg.data = target_found
+        locked_msg.data = target_found or (now - self.last_found_t) < self.lock_grace
         self.locked_pub.publish(locked_msg)
 
         with frame_lock:
