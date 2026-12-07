@@ -20,7 +20,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('yaw_deadband', 0.10)
 
         self.declare_parameter('kp_strafe', 0.8)
-        self.declare_parameter('strafe_deadband', 0.08)   # mati dekat tengah
+        self.declare_parameter('strafe_deadband', 0.0)   # mati dekat tengah
         self.declare_parameter('max_strafe', 0.20)
         self.declare_parameter('min_strafe_command', 0.0)
 
@@ -233,6 +233,8 @@ class FollowControllerNode(Node):
         elif self.last_seen is not None:
             age = (now - self.last_seen).nanoseconds * 1e-9
             if age < self.lost_hold:
+                self.is_turning = False
+                self.strafe_i = 0.0
                 taper = min(self.lost_taper, self.lost_hold)
                 full_until = self.lost_hold - taper
                 f = 1.0 if age <= full_until else (self.lost_hold - age) / taper
@@ -260,10 +262,6 @@ class FollowControllerNode(Node):
             self.get_logger().info(f'Status: {state}')
             self.last_state = state
 
-        if state != self.last_state:
-            self.get_logger().info(f'Status: {state}')
-            self.last_state = state
-
 def main(args=None):
     rclpy.init(args=args)
     node = FollowControllerNode()
@@ -276,5 +274,5 @@ def main(args=None):
         if rclpy.ok():
             rclpy.shutdown()
 
-    if __name__ == '__main__':
-        main()
+if __name__ == '__main__':
+    main()
