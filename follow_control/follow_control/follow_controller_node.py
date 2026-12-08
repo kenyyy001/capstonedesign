@@ -19,7 +19,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('offset_bias', 0.0)
         self.declare_parameter('yaw_deadband', 0.10)
 
-        self.declare_parameter('kp_strafe', 0.8)
+        self.declare_parameter('kp_strafe', 0.6)
         self.declare_parameter('strafe_deadband', 0.0)   # mati dekat tengah
         self.declare_parameter('max_strafe', 0.20)
         self.declare_parameter('min_strafe_command', 0.0)
@@ -36,11 +36,11 @@ class FollowControllerNode(Node):
         self.declare_parameter('enable_yaw', False)    # False = hanya strafe, tanpa rotasi
 
         self.declare_parameter('accel_lin', 1.0)
-        self.declare_parameter('accel_strafe', 0.6)
+        self.declare_parameter('accel_strafe', 0.5)
         self.declare_parameter('decel_factor', 2.5)
-        self.declare_parameter('ki_strafe', 0.3)
+        self.declare_parameter('ki_strafe', 0.25)
         self.declare_parameter('kd_strafe', 0.04)
-        self.declare_parameter('i_limit', 0.08)          # batas kontribusi integral (satuan cmd)
+        self.declare_parameter('i_limit', 0.07)          # batas kontribusi integral (satuan cmd)
         self.ki_strafe = self.get_parameter('ki_strafe').value
         self.kd_strafe = self.get_parameter('kd_strafe').value
         self.i_limit = self.get_parameter('i_limit').value
