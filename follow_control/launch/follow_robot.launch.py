@@ -12,6 +12,7 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_focal_px', default_value='600.0'),
         DeclareLaunchArgument('serial_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('desired_distance_m', default_value='1.0'),
+        DeclareLaunchArgument('target_marker_id', default_value='0'),
 
         # 1. Vision: deteksi marker ArUco -> /vision/target_locked + /vision/target_position
         Node(
@@ -23,6 +24,7 @@ def generate_launch_description():
                 'camera_source': ParameterValue(LaunchConfiguration('camera_source'), value_type=str),
                 'marker_size_m': ParameterValue(LaunchConfiguration('marker_size_m'), value_type=float),
                 'camera_focal_px': ParameterValue(LaunchConfiguration('camera_focal_px'), value_type=float),
+                'target_marker_id': ParameterValue(LaunchConfiguration('target_marker_id'), value_type=int),
             }],
         ),
 
