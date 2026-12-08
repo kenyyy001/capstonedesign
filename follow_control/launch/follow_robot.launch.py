@@ -11,8 +11,9 @@ def generate_launch_description():
         DeclareLaunchArgument('marker_size_m', default_value='0.05'),
         DeclareLaunchArgument('camera_focal_px', default_value='600.0'),
         DeclareLaunchArgument('serial_port', default_value='/dev/ttyUSB0'),
-        DeclareLaunchArgument('desired_distance_m', default_value='1.0'),
         DeclareLaunchArgument('target_marker_id', default_value='0'),
+        DeclareLaunchArgument('far_threshold_m', default_value='0.3'),
+        DeclareLaunchArgument('near_threshold_m', default_value='0.2'),
 
         # 1. Vision: deteksi marker ArUco -> /vision/target_locked + /vision/target_position
         Node(
@@ -35,7 +36,8 @@ def generate_launch_description():
             name='follow_controller_node',
             output='screen',
             parameters=[{
-                'desired_distance_m': ParameterValue(LaunchConfiguration('desired_distance_m'), value_type=float),
+                'far_threshold_m': ParameterValue(LaunchConfiguration('far_threshold_m'), value_type=float),
+                'near_threshold_m': ParameterValue(LaunchConfiguration('near_threshold_m'), value_type=float),
             }],
         ),
 
