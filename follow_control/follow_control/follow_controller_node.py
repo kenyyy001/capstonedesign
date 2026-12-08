@@ -11,7 +11,7 @@ class FollowControllerNode(Node):
         super().__init__('follow_controller_node')
 
         self.declare_parameter('kp_yaw', 1.0)
-        self.declare_parameter('offset_enter', 0.25)
+        self.declare_parameter('offset_enter', 0.35)
         self.declare_parameter('offset_exit', 0.15)
         self.declare_parameter('offset_smoothing_alpha', 0.3)
         self.declare_parameter('max_yaw', 0.6)
