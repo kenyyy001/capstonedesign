@@ -24,8 +24,8 @@ class FollowControllerNode(Node):
         self.declare_parameter('max_strafe', 0.20)
         self.declare_parameter('min_strafe_command', 0.0)
 
-        self.declare_parameter('far_threshold_m', 0.5)
-        self.declare_parameter('near_threshold_m', 0.25)
+        self.declare_parameter('far_threshold_m', 0.3)
+        self.declare_parameter('near_threshold_m', 0.5)
         self.declare_parameter('forward_speed', 0.35)
         self.declare_parameter('backward_speed', 0.30)
         self.declare_parameter('max_valid_distance_m', 5.0)
