@@ -24,25 +24,27 @@ class FollowControllerNode(Node):
         self.declare_parameter('max_strafe', 0.20)
         self.declare_parameter('min_strafe_command', 0.0)
 
-        self.declare_parameter('far_threshold_m', 0.3)
-        self.declare_parameter('near_threshold_m', 0.5)
+        self.declare_parameter('far_threshold_m', 0.5)
+        self.declare_parameter('near_threshold_m', 0.2)
         self.declare_parameter('forward_speed', 0.35)
         self.declare_parameter('backward_speed', 0.30)
         self.declare_parameter('max_valid_distance_m', 5.0)
         self.declare_parameter('lost_timeout_s', 0.5)
-        self.declare_parameter('back_hysteresis_m', 0.2) 
+        self.declare_parameter('forward_hysteresis_m', 0.05)
+        self.declare_parameter('back_hysteresis_m', 0.05)
+        self.fwd_hyst = self.get_parameter('forward_hysteresis_m').value
         self.back_hyst = self.get_parameter('back_hysteresis_m').value
 
-        self.declare_parameter('lost_hold_s', 2.0)     # lama meneruskan perintah terakhir
-        self.declare_parameter('lost_taper_s', 1.0)    # bagian akhir hold yang diturunkan linear ke 0
-        self.declare_parameter('enable_yaw', False)    # False = hanya strafe, tanpa rotasi
+        self.declare_parameter('lost_hold_s', 2.0)   
+        self.declare_parameter('lost_taper_s', 1.0)    
+        self.declare_parameter('enable_yaw', False)    
 
         self.declare_parameter('accel_lin', 1.0)
         self.declare_parameter('accel_strafe', 0.5)
         self.declare_parameter('decel_factor', 2.5)
         self.declare_parameter('ki_strafe', 0.25)
         self.declare_parameter('kd_strafe', 0.04)
-        self.declare_parameter('i_limit', 0.07)          # batas kontribusi integral (satuan cmd)
+        self.declare_parameter('i_limit', 0.07)  
         self.ki_strafe = self.get_parameter('ki_strafe').value
         self.kd_strafe = self.get_parameter('kd_strafe').value
         self.i_limit = self.get_parameter('i_limit').value
