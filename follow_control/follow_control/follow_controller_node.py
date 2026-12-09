@@ -1,4 +1,5 @@
 import math
+from turtle import distance
 import rclpy
 from rclpy.node import Node
 from rclpy.executors import ExternalShutdownException
@@ -174,23 +175,29 @@ class FollowControllerNode(Node):
         return sgn * min(max(mag, self.min_strafe_command), self.max_strafe)
 
     def compute_forward(self, distance):
-        if distance > self.far_threshold:
-            self.distance_state = 'FORWARD'
-        elif distance < self.near_threshold:
-            self.distance_state = 'BACKWARD'
-        else:
-            if self.distance_state != 'BACKWARD':
-                self.distance_state = 'STOP'
+        s = self.distance_state
+        if s == 'FORWARD':
+            if distance <= self.far_threshold:                
+                s = 'STOP'
+        elif s == 'BACKWARD':
+            if distance >= self.near_threshold + self.back_hyst:   
+                s = 'STOP'
+        else:  # STOP
+            if distance > self.far_threshold + self.fwd_hyst:      
+                s = 'FORWARD'
+            elif distance < self.near_threshold:
+                s = 'BACKWARD'
+        self.distance_state = s
 
-        if self.distance_state == 'FORWARD':
+        if s == 'FORWARD':
             return self.forward_speed
-        elif self.distance_state == 'BACKWARD':
+        if s == 'BACKWARD':
             return -self.backward_speed
         return 0.0
 
     def ramp(self, prev, target, rate, dt):
         step = rate * dt
-        if abs(target) < abs(prev):      # mengerem lebih cepat dari menambah
+        if abs(target) < abs(prev):
             step *= self.decel_factor
         return prev + max(-step, min(step, target - prev))
 
