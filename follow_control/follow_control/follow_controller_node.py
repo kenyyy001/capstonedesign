@@ -37,7 +37,7 @@ class FollowControllerNode(Node):
 
         self.declare_parameter('lost_hold_s', 2.0)   
         self.declare_parameter('lost_taper_s', 1.0)    
-        self.declare_parameter('enable_yaw', False)    konz
+        self.declare_parameter('enable_yaw', False)
 
         self.declare_parameter('accel_lin', 1.0)
         self.declare_parameter('accel_strafe', 0.5)
