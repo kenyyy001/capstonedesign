@@ -37,7 +37,7 @@ class SerialBridgeNode(Node):
         self.last_lx = 0.0
         self.last_ly = 0.0
         self.last_az = 0.0
-        self.last_cmd_time = 0.0  # 0 = belum pernah terima perintah -> kirim STOP
+        self.last_cmd_time = -1e9 
 
         self.create_subscription(Twist, '/cmd_vel', self.cmd_callback, 10)
         self.create_timer(1.0 / rate, self.send_loop)
@@ -48,20 +48,20 @@ class SerialBridgeNode(Node):
         self.last_lx = msg.linear.x
         self.last_ly = msg.linear.y
         self.last_az = msg.angular.z
-        self.last_cmd_time = time.time()
+        self.last_cmd_time = time.monotonic()
 
     def ensure_serial(self):
         if self.ser is not None:
             return
-        if time.time() < self.next_retry:
+        if time.monotonic() < self.next_retry:
             return
         try:
-            self.ser = serial.Serial(self.port, self.baud, timeout=0)
-            self.ready_at = time.time() + 2.0
+            self.ser = serial.Serial(self.port, self.baud, timeout=0, write_timeout=0.1)
+            self.ready_at = time.monotonic() + 2.0
             self.get_logger().info(f'Port {self.port} terbuka, menunggu ESP32 siap...')
         except (serial.SerialException, OSError) as exc:
             self.get_logger().error(f'Gagal membuka {self.port}: {exc} (coba lagi 2 detik)')
-            self.next_retry = time.time() + 2.0
+            self.next_retry = time.monotonic() + 2.0
 
     def close_serial(self):
         if self.ser is not None:
@@ -70,14 +70,15 @@ class SerialBridgeNode(Node):
             except (serial.SerialException, OSError):
                 pass
         self.ser = None
-        self.next_retry = time.time() + 2.0
+        self.next_retry = time.monotonic() + 2.0
 
     def send_loop(self):
         self.ensure_serial()
-        if self.ser is None or time.time() < self.ready_at:
+        now = time.monotonic()
+        if self.ser is None or now < self.ready_at:
             return
 
-        if time.time() - self.last_cmd_time > self.cmd_timeout:
+        if now - self.last_cmd_time > self.cmd_timeout:
             lx = ly = az = 0.0
         else:
             lx, ly, az = self.last_lx, self.last_ly, self.last_az
@@ -85,8 +86,7 @@ class SerialBridgeNode(Node):
         vy = lx * self.linear_scale                          # maju -> linear_y firmware
         vx = self.lateral_sign * ly * self.linear_scale      # geser -> linear_x firmware
         w = self.yaw_sign * az * self.angular_scale          # putar -> angular_z firmware
-        s = min(1.0, max(0.5, abs(lx), abs(ly), abs(az)))    # skala kecepatan
-
+        s = 1.0
         line = f'V {vx:.4f} {vy:.4f} {w:.4f} {s:.3f}\n'
         try:
             self.ser.reset_input_buffer()  # buang teks monitor dari ESP32
