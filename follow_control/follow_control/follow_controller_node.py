@@ -30,7 +30,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('backward_speed', 0.30)
         self.declare_parameter('max_valid_distance_m', 5.0)
         self.declare_parameter('lost_timeout_s', 0.3)
-        self.declare_parameter('forward_hysteresis_m', 0.05)
+        self.declare_parameter('forward_hysteresis_m', 0.02)
         self.declare_parameter('back_hysteresis_m', 0.05)
         self.declare_parameter('far_full_m', 0.8)
         self.declare_parameter('near_full_m', 0.2)
