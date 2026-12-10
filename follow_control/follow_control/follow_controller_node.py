@@ -22,7 +22,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('kp_strafe', 0.6)
         self.declare_parameter('strafe_deadband', 0.0)
         self.declare_parameter('max_strafe', 0.20)
-        self.declare_parameter('min_strafe_command', 0.0)
+        self.declare_parameter('min_strafe_command', 0.10)
 
         self.declare_parameter('far_threshold_m', 0.5)
         self.declare_parameter('near_threshold_m', 0.3)
@@ -32,7 +32,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('lost_timeout_s', 0.3)
         self.declare_parameter('forward_hysteresis_m', 0.02)
         self.declare_parameter('back_hysteresis_m', 0.05)
-        self.declare_parameter('far_full_m', 0.8)
+        self.declare_parameter('far_full_m', 1.1)
         self.declare_parameter('near_full_m', 0.2)
         self.declare_parameter('min_forward_speed', 0.2)
         self.declare_parameter('min_backward_speed', 0.15)
@@ -54,9 +54,11 @@ class FollowControllerNode(Node):
 
         self.declare_parameter('accel_lin', 0.5)
         self.declare_parameter('accel_strafe', 0.5)
-        self.declare_parameter('decel_factor', 2.5)
+        self.declare_parameter('decel_factor', 1.5)
         self.declare_parameter('ki_strafe', 0.25)
         self.declare_parameter('kd_strafe', 0.04)
+        self.declare_parameter('strafe_ref_distance_m', 0.8)
+        self.strafe_ref = self.get_parameter('strafe_ref_distance_m').value
         self.declare_parameter('i_limit', 0.07)  
         self.ki_strafe = self.get_parameter('ki_strafe').value
         self.kd_strafe = self.get_parameter('kd_strafe').value
@@ -193,6 +195,7 @@ class FollowControllerNode(Node):
         if abs(x1 - x0) < 1e-6:
             return y1
         t = max(0.0, min(1.0, (x - x0) / (x1 - x0)))
+        t = t * t * (3.0 - 2.0 * t)
         return y0 + t * (y1 - y0)
 
     def compute_forward(self, d):
@@ -251,7 +254,10 @@ class FollowControllerNode(Node):
 
             if 0.0 < distance <= self.max_valid_distance:
                 cmd.linear.x = self.compute_forward(distance)
-                cmd.linear.y = self.compute_strafe(self.filtered_offset)
+                scale = min(1.0, distance / self.strafe_ref)
+                cmd.linear.y = self.compute_strafe(self.filtered_offset * scale)
+                if self.distance_state == 'BACWARD':
+                    cmd.linear.y = 0.0
                 cmd.angular.z = (self.compute_yaw(self.filtered_offset)
                                 if self.enable_yaw else 0.0)
 
