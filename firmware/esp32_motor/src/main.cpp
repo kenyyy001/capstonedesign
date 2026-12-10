@@ -73,8 +73,8 @@ const float matrix_kecepatan[9] = {
      0.6667f, 0.0000f, 0.0317f
 };
 
-const float MAX_WHEEL_SPEED = 5.0f;
-const int PWM_AT_MAX_SPEED = 170;
+const float MAX_WHEEL_SPEED = 10.0f;
+const int PWM_AT_MAX_SPEED = 160;
 
 const float LIN_CMD_FULL = 0.35f;
 const float GAIN_LIN = MAX_WHEEL_SPEED / (0.5774f * LIN_CMD_FULL);
@@ -111,8 +111,8 @@ float rampWheel[3] = {0, 0, 0};
 bool wheelOn[3]    = {false, false, false};
 
 struct PID { float Kp, Ki, Kd, integral, lastError; };
-PID pidWheel[3] = { {1.5f, 0.1f, 0.0f, 0, 0}, {1.5f, 0.1f, 0.0f, 0, 0}, {1.5f, 0.1f, 0.0f, 0, 0} }; 
-const float PID_LIMIT = 15.0f;
+PID pidWheel[3] = { {5.0f, 2.0f, 0.0f, 0, 0}, {5.0f, 2.0f, 0.0f, 0, 0}, {5.0f, 2.0f, 0.0f, 0, 0} }; 
+const float PID_LIMIT = 40.0f;
 
 void resetPID(PID &p) { p.integral = 0; p.lastError = 0; }
 
@@ -171,9 +171,9 @@ void updateWheel(int i, float dt) {
 }
 
 Adafruit_BNO055 bno = Adafruit_BNO055(55, 0x28, &Wire);
-bool  bnoReady = false;
+bool  bnoReady = true;
 float currentYaw = 0.0f, headingTarget = 0.0f;
-bool  headingLocked = false;
+bool  headingLocked = true;
 PID   headingPID = {2.0f, 0.0f, 0.5f, 0, 0};
 const float HEADING_PID_LIMIT = 0.3f;
 
