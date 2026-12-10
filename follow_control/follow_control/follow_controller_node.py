@@ -26,7 +26,7 @@ class FollowControllerNode(Node):
 
         self.declare_parameter('far_threshold_m', 0.5)
         self.declare_parameter('near_threshold_m', 0.3)
-        self.declare_parameter('forward_speed', 0.35)
+        self.declare_parameter('forward_speed', 0.6)
         self.declare_parameter('backward_speed', 0.30)
         self.declare_parameter('max_valid_distance_m', 5.0)
         self.declare_parameter('lost_timeout_s', 0.3)
@@ -52,7 +52,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('lost_taper_s', 1.0)    
         self.declare_parameter('enable_yaw', False)
 
-        self.declare_parameter('accel_lin', 1.0)
+        self.declare_parameter('accel_lin', 0.5)
         self.declare_parameter('accel_strafe', 0.5)
         self.declare_parameter('decel_factor', 2.5)
         self.declare_parameter('ki_strafe', 0.25)
