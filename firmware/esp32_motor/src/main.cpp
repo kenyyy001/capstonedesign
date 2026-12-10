@@ -171,9 +171,9 @@ void updateWheel(int i, float dt) {
 }
 
 Adafruit_BNO055 bno = Adafruit_BNO055(55, 0x28, &Wire);
-bool  bnoReady = true;
+bool  bnoReady = false;
 float currentYaw = 0.0f, headingTarget = 0.0f;
-bool  headingLocked = true;
+bool  headingLocked = false;
 PID   headingPID = {2.0f, 0.0f, 0.5f, 0, 0};
 const float HEADING_PID_LIMIT = 0.3f;
 
