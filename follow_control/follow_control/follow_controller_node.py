@@ -12,7 +12,7 @@ class FollowControllerNode(Node):
         # strafe: P murni + deadband lunak (tanpa gerbang, tanpa PID)
         self.declare_parameter('kp_strafe', 0.5)
         self.declare_parameter('strafe_deadband', 0.08)
-        self.declare_parameter('max_strafe', 0.20)
+        self.declare_parameter('max_strafe', 0.25)
         self.declare_parameter('min_strafe_command', 0.0)
         self.declare_parameter('offset_smoothing_alpha', 0.3)
         self.declare_parameter('offset_bias', 0.0)
@@ -28,7 +28,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('near_threshold_m', 0.3)
         self.declare_parameter('far_full_m', 1.1)
         self.declare_parameter('near_full_m', 0.2)
-        self.declare_parameter('forward_speed', 0.6)
+        self.declare_parameter('forward_speed', 0.35)
         self.declare_parameter('min_forward_speed', 0.2)
         self.declare_parameter('backward_speed', 0.20)
         self.declare_parameter('min_backward_speed', 0.12)
@@ -44,7 +44,7 @@ class FollowControllerNode(Node):
 
         # pembatas laju
         self.declare_parameter('accel_lin', 0.5)
-        self.declare_parameter('accel_strafe', 0.8)
+        self.declare_parameter('accel_strafe', 2.0)
         self.declare_parameter('decel_factor', 1.5)
 
         g = lambda n: self.get_parameter(n).value
