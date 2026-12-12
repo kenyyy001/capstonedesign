@@ -30,12 +30,13 @@ class FollowControllerNode(Node):
         self.declare_parameter('near_full_m', 0.2)
         self.declare_parameter('forward_speed', 0.6)
         self.declare_parameter('min_forward_speed', 0.2)
-        self.declare_parameter('backward_speed', 0.20)
-        self.declare_parameter('min_backward_speed', 0.12)
+        self.declare_parameter('backward_speed', 0.25)
+        self.declare_parameter('min_backward_speed', 0.18)
         self.declare_parameter('forward_hysteresis_m', 0.02)
-        self.declare_parameter('back_hysteresis_m', 0.05)
+        self.declare_parameter('back_hysteresis_m', 0.15)
         self.declare_parameter('distance_alpha', 0.3)
         self.declare_parameter('max_valid_distance_m', 5.0)
+        self.declare_parameter('back_lockout_s', 0.8)
 
         # kehilangan marker
         self.declare_parameter('lost_timeout_s', 0.3)
@@ -48,6 +49,8 @@ class FollowControllerNode(Node):
         self.declare_parameter('decel_factor', 1.5)
 
         g = lambda n: self.get_parameter(n).value
+        self.back_lockout = g('back_lockout_s')
+        self.no_forward_until = 0.0
         self.kp_strafe = g('kp_strafe')
         self.strafe_deadband = g('strafe_deadband')
         self.max_strafe = g('max_strafe')
@@ -139,17 +142,27 @@ class FollowControllerNode(Node):
 
     def compute_forward(self, d):
         s = self.distance_state
+        now_s = self.get_clock().now().nanoseconds * 1e-9
         far_stop = self.far_threshold - self.fwd_hyst
         near_stop = self.near_threshold + self.back_hyst
 
-        if d > self.far_threshold or (s == 'FORWARD' and d > far_stop):
-            self.distance_state = 'FORWARD'
-            return self.lerp_clamped(d, self.far_threshold, self.far_full,
-                                     self.min_forward, self.forward_speed)
-        if d < self.near_threshold or (s == 'BACKWARD' and d < near_stop):
+        in_back = d < self.near_threshold or (s == 'BACKWARD' and d < near_stop)
+        if s == 'BACKWARD' and not in_back:
+            self.no_forward_until = now_s + self.back_lockout   # baru selesai mundur
+
+        if in_back:
             self.distance_state = 'BACKWARD'
             return -self.lerp_clamped(d, self.near_threshold, self.near_full,
-                                      self.min_backward, self.backward_speed)
+                                  self.min_backward, self.backward_speed)
+
+        if d > self.far_threshold or (s == 'FORWARD' and d > far_stop):
+            if now_s < self.no_forward_until:
+                self.distance_state = 'STOP'
+                return 0.0
+            self.distance_state = 'FORWARD'
+            return self.lerp_clamped(d, self.far_threshold, self.far_full,
+                                 self.min_forward, self.forward_speed)
+
         self.distance_state = 'STOP'
         return 0.0
 
@@ -207,6 +220,9 @@ class FollowControllerNode(Node):
                 full_until = self.lost_hold - taper
                 f = 1.0 if age <= full_until else (self.lost_hold - age) / taper
                 cmd.linear.x = max(0.0, self.last_cmd[0]) * f   # tidak pernah mundur buta
+                self.get_logger().info(
+                    f'd={distance:.2f} {self.distance_state} vx={cmd.linear.x:.2f}',
+                    throttle_duration_sec=0.3)
                 cmd.linear.y = 0.0
                 cmd.angular.z = self.last_cmd[2] * f
                 state = 'HOLD (marker hilang sesaat)'
