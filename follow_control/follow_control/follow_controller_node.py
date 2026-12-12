@@ -27,7 +27,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('far_threshold_m', 0.5)
         self.declare_parameter('near_threshold_m', 0.3)
         self.declare_parameter('forward_speed', 0.6)
-        self.declare_parameter('backward_speed', 0.30)
+        self.declare_parameter('backward_speed', 0.20)
         self.declare_parameter('max_valid_distance_m', 5.0)
         self.declare_parameter('lost_timeout_s', 0.3)
         self.declare_parameter('forward_hysteresis_m', 0.02)
@@ -256,6 +256,8 @@ class FollowControllerNode(Node):
                 cmd.linear.x = self.compute_forward(distance)
                 scale = min(1.0, distance / self.strafe_ref)
                 cmd.linear.y = self.compute_strafe(self.filtered_offset * scale)
+                if self.distance_state == 'BACKWARD':
+                    cmd.linear.y = 0.0
                 cmd.angular.z = (self.compute_yaw(self.filtered_offset)
                                 if self.enable_yaw else 0.0)
 
