@@ -94,7 +94,7 @@ class FollowControllerNode(Node):
         self.kp_strafe = self.get_parameter('kp_strafe').value
         self.strafe_deadband = self.get_parameter('strafe_deadband').value
         self.max_strafe = self.get_parameter('max_strafe').value
-        self.min_strafe_command = self.get_parameter('min_strafe_command').value
+        self.min_strafe_command = self.get_parameter('min_strafe_command')
 
         self.far_threshold = self.get_parameter('far_threshold_m').value
         self.near_threshold = self.get_parameter('near_threshold_m').value
