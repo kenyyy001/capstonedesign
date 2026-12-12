@@ -58,7 +58,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('ki_strafe', 0.25)
         self.declare_parameter('kd_strafe', 0.04)
         self.declare_parameter('strafe_ref_distance_m', 0.8)
-        self.strafe_ref = self.get_parameter('strafe_ref_distance_m', 0.3)
+        self.strafe_ref = self.get_parameter('strafe_ref_distance_m', 0.3).value
         self.declare_parameter('i_limit', 0.07)  
         self.ki_strafe = self.get_parameter('ki_strafe').value
         self.kd_strafe = self.get_parameter('kd_strafe').value
