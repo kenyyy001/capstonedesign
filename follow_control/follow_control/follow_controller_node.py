@@ -41,10 +41,6 @@ class FollowControllerNode(Node):
         self.lost_taper = self.get_parameter('lost_taper_s').value
         self.enable_yaw = self.get_parameter('enable_yaw').value
 
-        self.declare_parameter('accel_lin', 0.5)       # satuan cmd per detik
-        self.declare_parameter('decel_factor', 1.5)    # pengereman lebih cepat dari akselerasi
-        self.declare_parameter('accel_strafe', 2.0)    # longgar, jangan di bawah 1.5
-
         self.last_cmd = (0.0, 0.0, 0.0)
         self.last_seen = None
         self.filter_ready = False
@@ -58,12 +54,6 @@ class FollowControllerNode(Node):
         self.offset_bias = self.get_parameter('offset_bias').value
         self.yaw_deadband = self.get_parameter('yaw_deadband').value
         self.back_hyst = self.get_parameter('back_hysteresis_m').value
-
-        self.accel_lin = self.get_parameter('accel_lin').value
-        self.decel_factor = self.get_parameter('decel_factor').value
-        self.accel_strafe = self.get_parameter('accel_strafe').value
-        self.out_cmd = [0.0, 0.0, 0.0]
-        self.last_tick = None
 
         self.kp_strafe = 0.5
         self.strafe_deadband = 0.08
@@ -145,12 +135,6 @@ class FollowControllerNode(Node):
             return -self.backward_speed
         return 0.0
 
-    def ramp(self, prev, target, rate, dt):
-        step = rate * dt
-        if abs(target) < abs(prev):
-            step *= self.decel_factor
-        return prev + max(-step, min(step, target - prev))
-
     def reset_tracking(self):
         self.distance_state = 'STOP'
         self.is_turning = False
@@ -202,13 +186,7 @@ class FollowControllerNode(Node):
                 self.reset_tracking()
         else:
             self.reset_tracking()
-        t = now.nanoseconds * 1e-9
-        dt = 0.05 if self.last_tick is None else min(max(t - self.last_tick, 0.0), 0.2)
-        self.last_tick = t
-        self.out_cmd[0] = self.ramp(self.out_cmd[0], cmd.linear.x, self.accel_lin, dt)
-        self.out_cmd[1] = self.ramp(self.out_cmd[1], cmd.linear.y, self.accel_strafe, dt)
-        self.out_cmd[2] = self.ramp(self.out_cmd[2], cmd.angular.z, self.accel_strafe, dt)
-        cmd.linear.x, cmd.linear.y, cmd.angular.z = self.out_cmd
+
         self.cmd_pub.publish(cmd)
 
         if state != self.last_state:
