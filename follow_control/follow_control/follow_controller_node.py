@@ -192,6 +192,8 @@ class FollowControllerNode(Node):
                 cmd.linear.y = self.compute_strafe(self.filtered_offset)
                 if self.distance_state == 'BACKWARD':
                     cmd.linear.y = 0.0
+                if cmd.linear.x > 0.0:
+                    cmd.linear.x *= max(0.5, 1.0 - 1.5 * abs(self.filtered_offset))
                 cmd.angular.z = (self.compute_yaw(self.filtered_offset)
                                  if self.enable_yaw else 0.0)
 
