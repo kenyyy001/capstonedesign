@@ -11,8 +11,8 @@ def generate_launch_description():
         DeclareLaunchArgument('marker_size_m', default_value='0.05'),
         DeclareLaunchArgument('camera_focal_px', default_value='600.0'),
         DeclareLaunchArgument('camera_fourcc', default_value='MJPG'),
+        DeclareLaunchArgument('camera_fps', default_value='15'),
         DeclareLaunchArgument('serial_port', default_value='/dev/ttyUSB0'),
-        DeclareLaunchArgument('desired_distance_m', default_value='1.0'),
 
         # 1. Vision: deteksi marker ArUco -> /vision/target_locked + /vision/target_position
         Node(
@@ -25,18 +25,16 @@ def generate_launch_description():
                 'marker_size_m': ParameterValue(LaunchConfiguration('marker_size_m'), value_type=float),
                 'camera_focal_px': ParameterValue(LaunchConfiguration('camera_focal_px'), value_type=float),
                 'camera_fourcc': ParameterValue(LaunchConfiguration('camera_fourcc'), value_type=str),
+                'camera_fps': ParameterValue(LaunchConfiguration('camera_fps'), value_type=int),
             }],
         ),
 
-        # 2. Controller: data vision -> /cmd_vel
+        # 2. Controller: data vision -> /cmd_vel (semua nilai diatur di kode controller)
         Node(
             package='follow_control',
             executable='follow_controller_node',
             name='follow_controller_node',
             output='screen',
-            parameters=[{
-                'desired_distance_m': ParameterValue(LaunchConfiguration('desired_distance_m'), value_type=float),
-            }],
         ),
 
         # 3. Bridge: /cmd_vel -> serial -> ESP32
