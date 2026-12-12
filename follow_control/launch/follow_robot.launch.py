@@ -10,6 +10,7 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_source', default_value='/dev/video0'),
         DeclareLaunchArgument('marker_size_m', default_value='0.05'),
         DeclareLaunchArgument('camera_focal_px', default_value='600.0'),
+        DeclareLaunchArgument('camera_fourcc', default_value='MJPG'),
         DeclareLaunchArgument('serial_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('desired_distance_m', default_value='1.0'),
 
@@ -23,7 +24,7 @@ def generate_launch_description():
                 'camera_source': ParameterValue(LaunchConfiguration('camera_source'), value_type=str),
                 'marker_size_m': ParameterValue(LaunchConfiguration('marker_size_m'), value_type=float),
                 'camera_focal_px': ParameterValue(LaunchConfiguration('camera_focal_px'), value_type=float),
-                'camera_fourcc': ParameterValue('MJPG', value_type=str),
+                'camera_fourcc': ParameterValue(LaunchConfiguration('camera_fourcc'), value_type=str),
             }],
         ),
 
