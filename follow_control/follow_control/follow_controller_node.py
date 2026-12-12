@@ -57,8 +57,8 @@ class FollowControllerNode(Node):
         self.declare_parameter('decel_factor', 1.5)
         self.declare_parameter('ki_strafe', 0.25)
         self.declare_parameter('kd_strafe', 0.04)
-        self.declare_parameter('strafe_ref_distance_m', 0.8)
-        self.strafe_ref = self.get_parameter('strafe_ref_distance_m', 0.3).value
+        self.declare_parameter('strafe_ref_distance_m', 0.3)
+        self.strafe_ref = self.get_parameter('strafe_ref_distance_m').value
         self.declare_parameter('i_limit', 0.07)  
         self.ki_strafe = self.get_parameter('ki_strafe').value
         self.kd_strafe = self.get_parameter('kd_strafe').value
@@ -94,7 +94,7 @@ class FollowControllerNode(Node):
         self.kp_strafe = self.get_parameter('kp_strafe').value
         self.strafe_deadband = self.get_parameter('strafe_deadband').value
         self.max_strafe = self.get_parameter('max_strafe').value
-        self.min_strafe_command = self.get_parameter('min_strafe_command')
+        self.min_strafe_command = self.get_parameter('min_strafe_command').value
 
         self.far_threshold = self.get_parameter('far_threshold_m').value
         self.near_threshold = self.get_parameter('near_threshold_m').value
