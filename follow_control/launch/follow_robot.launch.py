@@ -26,6 +26,8 @@ def generate_launch_description():
                 'camera_focal_px': ParameterValue(LaunchConfiguration('camera_focal_px'), value_type=float),
                 'camera_fourcc': ParameterValue(LaunchConfiguration('camera_fourcc'), value_type=str),
                 'camera_fps': ParameterValue(LaunchConfiguration('camera_fps'), value_type=int),
+                'frame_width': ParameterValue(320, value_type=int),
+                'frame_height': ParameterValue(240, value_type=int),
             }],
         ),
 
