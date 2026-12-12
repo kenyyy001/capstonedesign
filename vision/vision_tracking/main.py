@@ -3,6 +3,7 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Bool
 from geometry_msgs.msg import Point
+from rclpy.executors import ExternalShutdownException
 import cv2
 import numpy as np
 import threading
