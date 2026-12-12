@@ -1,254 +1,320 @@
-import math
+#!/usr/bin/env python3
 import rclpy
 from rclpy.node import Node
-from rclpy.executors import ExternalShutdownException
-from geometry_msgs.msg import Point, Twist
+from std_msgs.msg import Bool
+from geometry_msgs.msg import Point
+import cv2
+import numpy as np
+import threading
+import time
+import logging
+
+from flask import Flask, Response
 
 
-class FollowControllerNode(Node):
+# ---------------- Flask app (jalan di thread terpisah) ----------------
+flask_app = Flask(__name__)
+frame_lock = threading.Lock()
+output_frame = None
+frame_seq = 0
+
+stream_cond = threading.Condition()
+latest_jpeg = None
+latest_seq = 0
+
+STREAM_FPS = 15
+STREAM_W, STREAM_H = 640, 480
+JPEG_QUALITY = 80
+
+
+def encoder_loop():
+    global latest_jpeg, latest_seq
+    last_seq = -1
+    period = 1.0 / STREAM_FPS
+    while True:
+        t0 = time.time()
+        with frame_lock:
+            frame = output_frame
+            seq = frame_seq
+        if frame is not None and seq != last_seq:
+            last_seq = seq
+            small = frame
+            if frame.shape[1] != STREAM_W or frame.shape[0] != STREAM_H:
+                small = cv2.resize(frame, (STREAM_W, STREAM_H), interpolation=cv2.INTER_AREA)
+            # if STREAM_SHARPEN:
+                soft = cv2.GaussianBlur(small, (0, 0), 1.0)
+                small = cv2.addWeighted(small, 1.4, soft, -0.4, 0)   # penajaman ringan, hanya untuk tampilan
+            ok, buf = cv2.imencode('.jpg', small, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+
+            if ok:
+                with stream_cond:
+                    latest_jpeg = buf.tobytes()
+                    latest_seq += 1
+                    stream_cond.notify_all()
+        dt = time.time() - t0
+        if dt < period:
+            time.sleep(period - dt)
+
+def generate_mjpeg():
+    last = -1
+    while True:
+        with stream_cond:
+            stream_cond.wait_for(lambda: latest_seq != last, timeout=1.0)
+            if latest_seq == last:
+                continue
+            last = latest_seq
+            data = latest_jpeg
+
+        yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + data + b'\r\n')
+
+@flask_app.route('/video')
+def video_route():
+    return Response(generate_mjpeg(),
+                     mimetype='multipart/x-mixed-replace; boundary=frame')
+
+@flask_app.route('/snapshot')
+def snapshot_route():
+    with stream_cond:
+        data = latest_jpeg
+    if data is None:
+        return Response(status=503)
+    resp = Response(data, mimetype='image/jpeg')
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@flask_app.route('/')
+def index_route():
+    return '''
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>ArUco Lock - Visual</title>
+        <style>
+            body { margin: 0; padding: 0; background: black; }
+            img { display: block; width: 100vw; height: 100vh; object-fit: contain; }
+        </style>
+    </head>
+    <body>
+        <img id="feed" src="/snapshot">
+        <script>
+            const img = document.getElementById('feed');
+            const POLL_INTERVAL_MS = 50;   // sedikit di atas periode STREAM_FPS server (1000/15 = 66ms)
+            function refresh() {
+                const next = new Image();
+                next.onload = () => {
+                    img.src = next.src;
+                    setTimeout(refresh, POLL_INTERVAL_MS);
+                };
+                next.onerror = () => setTimeout(refresh, 300);
+                next.src = '/snapshot?t=' + Date.now();
+            }
+            refresh();
+        </script>
+    </body>
+    </html>
+    '''
+
+def run_flask():
+    flask_app.run(host='0.0.0.0', port=5000, threaded=True, use_reloader=False)
+
+class LatestFrameCapture:
+    def __init__(self, src, w, h, fps=30, fourcc='MJPG'):
+        self.cap = cv2.VideoCapture(src, cv2.CAP_V4L2)
+        if fourcc:
+            self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc))
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+        self.cap.set(cv2.CAP_PROP_FPS, fps)
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        fcc = int(self.cap.get(cv2.CAP_PROP_FOURCC))
+        self.info = (f"{''.join(chr((fcc >> 8 * i) & 0xFF) for i in range(4))} "
+                     f"{int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x"
+                     f"{int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))} "
+                     f"@{self.cap.get(cv2.CAP_PROP_FPS):.0f}")
+        self.lock = threading.Lock()
+        self.frame = None
+        self.seq = 0
+        self.running = True
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def isOpened(self):
+        return self.cap.isOpened()
+
+    def _loop(self):
+        while self.running:
+            ok, f = self.cap.read()
+            if not ok:
+                time.sleep(0.01)
+                continue
+            with self.lock:
+                self.frame = f
+                self.seq += 1
+
+    def read(self, last_seq):
+        with self.lock:
+            if self.frame is None or self.seq == last_seq:
+                return None, last_seq
+            return self.frame, self.seq
+
+    def release(self):
+        self.running = False
+        self.thread.join(timeout=1.0)
+        self.cap.release()
+
+class ArucoLockNode(Node):
     def __init__(self):
-        super().__init__('follow_controller_node')
+        super().__init__('aruco_lock_node')
 
-        # strafe: P murni + deadband lunak (tanpa gerbang, tanpa PID)
-        self.declare_parameter('kp_strafe', 0.5)
-        self.declare_parameter('strafe_deadband', 0.08)
-        self.declare_parameter('max_strafe', 0.20)
-        self.declare_parameter('min_strafe_command', 0.0)
-        self.declare_parameter('offset_smoothing_alpha', 0.3)
-        self.declare_parameter('offset_bias', 0.0)
+        self.declare_parameter('camera_source', '/dev/video0')
+        self.declare_parameter('frame_width', 640)
+        self.declare_parameter('frame_height', 480)
+        self.declare_parameter('marker_size_m', 0.05)
+        self.declare_parameter('target_marker_id', -1)
+        self.declare_parameter('camera_focal_px', 600.0)
+        self.declare_parameter('camera_fourcc', 'YUYV')
+        
+        camera_source = self.get_parameter('camera_source').value
+        self.frame_w = self.get_parameter('frame_width').value
+        self.frame_h = self.get_parameter('frame_height').value
+        self.marker_size_m = self.get_parameter('marker_size_m').value
+        self.target_marker_id = self.get_parameter('target_marker_id').value
+        self.focal_px = self.get_parameter('camera_focal_px').value
 
-        # yaw (nonaktif)
-        self.declare_parameter('enable_yaw', False)
-        self.declare_parameter('kp_yaw', 1.0)
-        self.declare_parameter('yaw_deadband', 0.10)
-        self.declare_parameter('max_yaw', 0.6)
+        self.camera_fourcc = self.get_parameter('camera_fourcc').value
+        self.grabber = LatestFrameCapture(camera_source, self.frame_w, self.frame_h, 30,
+                                          fourcc=self.camera_fourcc)
+        self.get_logger().info(f'Kamera aktif: {self.grabber.info}')
+        if not self.grabber.isOpened():
+            self.get_logger().error(f'Kamera {camera_source} tidak bisa dibuka!')
+        self.last_seq = -1
+        self._t_log = time.time()
+        self._n = 0
+        self._acc = 0.0
 
-        # jarak
-        self.declare_parameter('far_threshold_m', 0.5)
-        self.declare_parameter('near_threshold_m', 0.3)
-        self.declare_parameter('far_full_m', 1.1)
-        self.declare_parameter('near_full_m', 0.2)
-        self.declare_parameter('forward_speed', 0.6)
-        self.declare_parameter('min_forward_speed', 0.2)
-        self.declare_parameter('backward_speed', 0.25)
-        self.declare_parameter('min_backward_speed', 0.18)
-        self.declare_parameter('forward_hysteresis_m', 0.02)
-        self.declare_parameter('back_hysteresis_m', 0.15)
-        self.declare_parameter('distance_alpha', 0.3)
-        self.declare_parameter('max_valid_distance_m', 5.0)
-        self.declare_parameter('back_lockout_s', 0.8)
+        self.aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        self.aruco_params = cv2.aruco.DetectorParameters()
+        self.detector = cv2.aruco.ArucoDetector(self.aruco_dict, self.aruco_params)
 
-        # kehilangan marker
-        self.declare_parameter('lost_timeout_s', 0.3)
-        self.declare_parameter('lost_hold_s', 1.0)
-        self.declare_parameter('lost_taper_s', 0.5)
+        self.locked_pub = self.create_publisher(Bool, '/vision/target_locked', 10)
+        self.position_pub = self.create_publisher(Point, '/vision/target_position', 10)
 
-        # pembatas laju
-        self.declare_parameter('accel_lin', 0.5)
-        self.declare_parameter('accel_strafe', 0.8)
-        self.declare_parameter('decel_factor', 1.5)
+        self.locked_id = None
 
-        g = lambda n: self.get_parameter(n).value
-        self.back_lockout = g('back_lockout_s')
-        self.no_forward_until = 0.0
-        self.kp_strafe = g('kp_strafe')
-        self.strafe_deadband = g('strafe_deadband')
-        self.max_strafe = g('max_strafe')
-        self.min_strafe_command = g('min_strafe_command')
-        self.smoothing_alpha = g('offset_smoothing_alpha')
-        self.offset_bias = g('offset_bias')
-        self.enable_yaw = g('enable_yaw')
-        self.kp_yaw = g('kp_yaw')
-        self.yaw_deadband = g('yaw_deadband')
-        self.max_yaw = g('max_yaw')
-        self.far_threshold = g('far_threshold_m')
-        self.near_threshold = g('near_threshold_m')
-        self.far_full = g('far_full_m')
-        self.near_full = g('near_full_m')
-        self.forward_speed = g('forward_speed')
-        self.min_forward = g('min_forward_speed')
-        self.backward_speed = g('backward_speed')
-        self.min_backward = g('min_backward_speed')
-        self.fwd_hyst = g('forward_hysteresis_m')
-        self.back_hyst = g('back_hysteresis_m')
-        self.distance_alpha = g('distance_alpha')
-        self.max_valid_distance = g('max_valid_distance_m')
-        self.lost_timeout = g('lost_timeout_s')
-        self.lost_hold = g('lost_hold_s')
-        self.lost_taper = g('lost_taper_s')
-        self.accel_lin = g('accel_lin')
-        self.accel_strafe = g('accel_strafe')
-        self.decel_factor = g('decel_factor')
+        timer_period = 1.0 / 30.0
+        self.timer = self.create_timer(1.0 / 60.0, self.process_frame)
 
-        if self.far_full <= self.far_threshold or self.near_full >= self.near_threshold:
-            self.get_logger().error(
-                'Konfigurasi salah: harus far_full_m > far_threshold_m dan near_full_m < near_threshold_m')
+        self.get_logger().info('Aruco Lock Node siap. Buka http://<IP_INI>:5000 untuk visual.')
 
-        self.position = None
-        self.last_position_time = None
-        self.new_sample = False
-        self.last_state = None
-        self.last_seen = None
-        self.last_cmd = (0.0, 0.0, 0.0)
-        self.filter_ready = False
-        self.filtered_offset = 0.0
-        self.filtered_distance = 0.0
-        self.distance_state = 'STOP'
-        self.out_cmd = [0.0, 0.0, 0.0]
-        self.last_tick = None
+    def process_frame(self):
+        global output_frame, frame_seq
 
-        self.create_subscription(Point, '/vision/target_position', self.position_callback, 10)
-        self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
-        self.create_timer(1.0 / 20.0, self.control_loop)
+        frame, seq = self.grabber.read(self.last_seq)
+        if frame is None:
+            return
+        self.last_seq = seq
 
-        self.get_logger().info(
-            f'Follow controller siap. maju>{self.far_threshold}m, mundur<{self.near_threshold}m')
+        t0 = time.perf_counter()
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        corners, ids, _ = self.detector.detectMarkers(gray)
+        self._acc += time.perf_counter() - t0
+        self._n += 1
+        now = time.time()
+        if now - self._t_log >= 2.0:
+            self.get_logger().info(
+                f'FPS proses={self._n / (now - self._t_log):.1f} | deteksi={1000 * self._acc / self._n:.1f} ms')
+            self._t_log, self._n, self._acc = now, 0, 0.0
 
-    def position_callback(self, msg):
-        self.position = msg
-        self.last_position_time = self.get_clock().now()
-        self.new_sample = True
+        target_found = False
 
-    def position_is_fresh(self):
-        if self.last_position_time is None:
-            return False
-        age = (self.get_clock().now() - self.last_position_time).nanoseconds * 1e-9
-        return age < self.lost_timeout
+        if ids is not None:
+            ids_flat = ids.flatten()
 
-    @staticmethod
-    def soft_deadband(e, db):
-        if abs(e) <= db:
-            return 0.0
-        return e - math.copysign(db, e)
+            cv2.aruco.drawDetectedMarkers(frame, corners, ids)
 
-    @staticmethod
-    def lerp_clamped(x, x0, x1, y0, y1):
-        if abs(x1 - x0) < 1e-6:
-            return y1
-        t = max(0.0, min(1.0, (x - x0) / (x1 - x0)))
-        t = t * t * (3.0 - 2.0 * t)
-        return y0 + t * (y1 - y0)
+            if self.locked_id is None:
+                if self.target_marker_id != -1:
+                    if self.target_marker_id in ids_flat:
+                        self.locked_id = self.target_marker_id
+                        self.get_logger().info(f'Target dikunci: marker ID {self.locked_id}')
+                else:
+                    self.locked_id = int(ids_flat[0])
+                    self.get_logger().info(f'Target dikunci: marker ID {self.locked_id}')
 
-    def compute_yaw(self, e):
-        u = self.soft_deadband(e, self.yaw_deadband)
-        return max(-self.max_yaw, min(self.max_yaw, -self.kp_yaw * u))
+            if self.locked_id is not None and self.locked_id in ids_flat:
+                idx = list(ids_flat).index(self.locked_id)
+                marker_corners = corners[idx][0]
 
-    def compute_strafe(self, e):
-        u = self.soft_deadband(e, self.strafe_deadband)
-        if u == 0.0:
-            return 0.0
-        mag = min(self.max_strafe, max(self.min_strafe_command, self.kp_strafe * abs(u)))
-        return -math.copysign(mag, u)      # offset + (kanan) -> linear.y negatif
+                target_found = True
 
-    def compute_forward(self, d):
-        s = self.distance_state
-        now_s = self.get_clock().now().nanoseconds * 1e-9
-        far_stop = self.far_threshold - self.fwd_hyst
-        near_stop = self.near_threshold + self.back_hyst
+                center_x = float(np.mean(marker_corners[:, 0]))
+                center_y = float(np.mean(marker_corners[:, 1]))
 
-        in_back = d < self.near_threshold or (s == 'BACKWARD' and d < near_stop)
-        if s == 'BACKWARD' and not in_back:
-            self.no_forward_until = now_s + self.back_lockout   # baru selesai mundur
+                frame_center_x = frame.shape[1] / 2.0
+                offset_x = (center_x - frame_center_x) / frame_center_x
 
-        if in_back:
-            self.distance_state = 'BACKWARD'
-            return -self.lerp_clamped(d, self.near_threshold, self.near_full,
-                                  self.min_backward, self.backward_speed)
+                side_lengths = [
+                    np.linalg.norm(marker_corners[i] - marker_corners[(i + 1) % 4])
+                    for i in range(4)
+                ]
+                avg_side_px = float(np.mean(side_lengths))
+                distance_m = (self.marker_size_m * self.focal_px) / avg_side_px if avg_side_px > 0 else 0.0
 
-        if d > self.far_threshold or (s == 'FORWARD' and d > far_stop):
-            if now_s < self.no_forward_until:
-                self.distance_state = 'STOP'
-                return 0.0
-            self.distance_state = 'FORWARD'
-            return self.lerp_clamped(d, self.far_threshold, self.far_full,
-                                 self.min_forward, self.forward_speed)
+                pts = marker_corners.astype(int)
+                cv2.polylines(frame, [pts], True, (0, 0, 255), 3)
+                cv2.circle(frame, (int(center_x), int(center_y)), 6, (0, 0, 255), -1)
+                cv2.putText(frame, f'LOCKED ID:{self.locked_id}', (int(center_x) - 60, int(center_y) - 25),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 255), 2)
+                cv2.putText(frame, f'Jarak: {distance_m:.2f}m', (int(center_x) - 60, int(center_y) + 40),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
 
-        self.distance_state = 'STOP'
-        return 0.0
+                direction = "KIRI" if offset_x < -0.5 else "KANAN" if offset_x > 0.5 else "LURUS"
+                cv2.putText(frame, f'Arah: {direction} (offset:{offset_x:.2f})', (10, 60),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 0), 2)
 
-    def ramp(self, prev, target, rate, dt):
-        step = rate * dt
-        if abs(target) < abs(prev):
-            step *= self.decel_factor
-        return prev + max(-step, min(step, target - prev))
+                pos_msg = Point()
+                pos_msg.x = offset_x
+                pos_msg.y = distance_m
+                pos_msg.z = 0.0
+                self.position_pub.publish(pos_msg)
 
-    def reset_tracking(self):
-        self.distance_state = 'STOP'
-        self.filter_ready = False
-        self.filtered_offset = 0.0
-        self.last_cmd = (0.0, 0.0, 0.0)
-        self.last_seen = None
+        status_text = f'Status: {"LOCKED" if target_found else "MENCARI..."}'
+        status_color = (0, 255, 0) if target_found else (0, 165, 255)
+        cv2.putText(frame, status_text, (10, 25),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, status_color, 2)
+        if self.locked_id is not None:
+            cv2.putText(frame, f'Target ID: {self.locked_id}', (10, 95),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
 
-    def control_loop(self):
-        cmd = Twist()
-        state = 'HILANG'
-        now = self.get_clock().now()
+        locked_msg = Bool()
+        locked_msg.data = target_found
+        self.locked_pub.publish(locked_msg)
 
-        if self.position is not None and self.position_is_fresh():
-            offset_raw = self.position.x - self.offset_bias
+        with frame_lock:
+            output_frame = frame
+            frame_seq += 1
 
-            if not self.filter_ready:
-                self.filtered_offset = offset_raw
-                self.filtered_distance = self.position.y
-                self.filter_ready = True
-                self.new_sample = False
-            elif self.new_sample:
-                self.new_sample = False
-                a = self.smoothing_alpha
-                self.filtered_offset = a * offset_raw + (1.0 - a) * self.filtered_offset
-                self.filtered_distance += self.distance_alpha * (self.position.y - self.filtered_distance)
-
-            distance = self.filtered_distance
-
-            if 0.0 < distance <= self.max_valid_distance:
-                cmd.linear.x = self.compute_forward(distance)
-                cmd.linear.y = self.compute_strafe(self.filtered_offset)
-                if self.distance_state == 'BACKWARD':
-                    cmd.linear.y = 0.0
-                cmd.angular.z = (self.compute_yaw(self.filtered_offset)
-                                 if self.enable_yaw else 0.0)
-
-                self.last_cmd = (cmd.linear.x, cmd.linear.y, cmd.angular.z)
-                self.last_seen = now
-                state = (f'MENGIKUTI ({self.distance_state}, '
-                         f'strafe={cmd.linear.y:.2f}, yaw={cmd.angular.z:.2f})')
-
-        elif self.last_seen is not None:
-            age = (now - self.last_seen).nanoseconds * 1e-9
-            if age < self.lost_hold:
-                taper = min(self.lost_taper, self.lost_hold)
-                full_until = self.lost_hold - taper
-                f = 1.0 if age <= full_until else (self.lost_hold - age) / taper
-                cmd.linear.x = max(0.0, self.last_cmd[0]) * f   # tidak pernah mundur buta
-                self.get_logger().info(
-                    f'd={distance:.2f} {self.distance_state} vx={cmd.linear.x:.2f}',
-                    throttle_duration_sec=0.3)
-                cmd.linear.y = 0.0
-                cmd.angular.z = self.last_cmd[2] * f
-                state = 'HOLD (marker hilang sesaat)'
-            else:
-                self.reset_tracking()
-        else:
-            self.reset_tracking()
-
-        t = now.nanoseconds * 1e-9
-        dt = 0.05 if self.last_tick is None else min(max(t - self.last_tick, 0.0), 0.2)
-        self.last_tick = t
-        self.out_cmd[0] = self.ramp(self.out_cmd[0], cmd.linear.x, self.accel_lin, dt)
-        self.out_cmd[1] = self.ramp(self.out_cmd[1], cmd.linear.y, self.accel_strafe, dt)
-        self.out_cmd[2] = self.ramp(self.out_cmd[2], cmd.angular.z, self.accel_strafe, dt)
-        cmd.linear.x, cmd.linear.y, cmd.angular.z = self.out_cmd
-
-        self.cmd_pub.publish(cmd)
-
-        if state != self.last_state:
-            self.get_logger().info(f'Status: {state}')
-            self.last_state = state
+    def destroy_node(self):
+        self.grabber.release()
+        super().destroy_node()
 
 
 def main(args=None):
+
+    def run_flask():
+        logging.getLogger('werkzeug').setLevel(logging.ERROR)
+        flask_app.run(host='0.0.0.0', port=5000, threaded=True, use_reloader=False)
+
     rclpy.init(args=args)
-    node = FollowControllerNode()
+    node = ArucoLockNode()
+
+    threading.Thread(target=encoder_loop, daemon=True).start()
+
+    flask_thread = threading.Thread(target=run_flask, daemon=True)
+    flask_thread.start()
+
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
