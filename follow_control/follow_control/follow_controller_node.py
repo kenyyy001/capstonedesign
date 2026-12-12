@@ -24,12 +24,13 @@ class FollowControllerNode(Node):
         self.declare_parameter('max_strafe', 0.20)
         self.declare_parameter('min_strafe_command', 0.0)
 
-        self.declare_parameter('far_threshold_m', 0.3)
-        self.declare_parameter('near_threshold_m', 0.2)
+        self.declare_parameter('far_threshold_m', 0.5)
+        self.declare_parameter('near_threshold_m', 0.3)
         self.declare_parameter('forward_speed', 0.35)
-        self.declare_parameter('backward_speed', 0.30)
+        self.declare_parameter('backward_speed', 0.2)
         self.declare_parameter('max_valid_distance_m', 5.0)
         self.declare_parameter('lost_timeout_s', 0.5)
+        self.declare_parameter('back_hysteresis_m', 0.10)
 
         self.declare_parameter('lost_hold_s', 2.0)     # lama meneruskan perintah terakhir
         self.declare_parameter('lost_taper_s', 1.0)    # bagian akhir hold yang diturunkan linear ke 0
@@ -52,6 +53,7 @@ class FollowControllerNode(Node):
         self.min_yaw_command = self.get_parameter('min_yaw_command').value
         self.offset_bias = self.get_parameter('offset_bias').value
         self.yaw_deadband = self.get_parameter('yaw_deadband').value
+        self.back_hyst = self.get_parameter('back_hysteresis_m').value
 
         self.kp_strafe = 0.5
         self.strafe_deadband = 0.08
@@ -115,17 +117,21 @@ class FollowControllerNode(Node):
         return max(-self.max_strafe, min(self.max_strafe, v))
 
     def compute_forward(self, distance):
-        if distance > self.far_threshold:
-            self.distance_state = 'FORWARD'
+        s = self.distance_state
+        if s == 'BACKWARD':
+            if distance >= self.near_threshold + self.back_hyst:
+                s = 'STOP'                      # mundur berhenti, ada zona diam
         elif distance < self.near_threshold:
-            self.distance_state = 'BACKWARD'
+            s = 'BACKWARD'
+        elif distance > self.far_threshold:
+            s = 'FORWARD'
         else:
-            if self.distance_state != 'BACKWARD':
-                self.distance_state = 'STOP'
+            s = 'STOP'
+        self.distance_state = s
 
-        if self.distance_state == 'FORWARD':
+        if s == 'FORWARD':
             return self.forward_speed
-        elif self.distance_state == 'BACKWARD':
+        if s == 'BACKWARD':
             return -self.backward_speed
         return 0.0
 
