@@ -11,15 +11,15 @@ class FollowControllerNode(Node):
         super().__init__('follow_controller_node')
 
         self.declare_parameter('kp_yaw', 1.0)
-        self.declare_parameter('offset_enter', 0.35)
-        self.declare_parameter('offset_exit', 0.15)
-        self.declare_parameter('offset_smoothing_alpha', 0.3)
+        self.declare_parameter('offset_enter', 0.2)
+        self.declare_parameter('offset_exit', 0.06)
+        self.declare_parameter('offset_smoothing_alpha', 0.5)
         self.declare_parameter('max_yaw', 0.6)
         self.declare_parameter('min_yaw_command', 0.22)
         self.declare_parameter('offset_bias', 0.0)
         self.declare_parameter('yaw_deadband', 0.10)
 
-        self.declare_parameter('kp_strafe', 0.6)
+        self.declare_parameter('kp_strafe', 1.0)
         self.declare_parameter('strafe_deadband', 0.0)
         self.declare_parameter('max_strafe', 0.20)
         self.declare_parameter('min_strafe_command', 0.10)
@@ -58,7 +58,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('ki_strafe', 0.25)
         self.declare_parameter('kd_strafe', 0.04)
         self.declare_parameter('strafe_ref_distance_m', 0.8)
-        self.strafe_ref = self.get_parameter('strafe_ref_distance_m').value
+        self.strafe_ref = self.get_parameter('strafe_ref_distance_m', 0.3)
         self.declare_parameter('i_limit', 0.07)  
         self.ki_strafe = self.get_parameter('ki_strafe').value
         self.kd_strafe = self.get_parameter('kd_strafe').value
