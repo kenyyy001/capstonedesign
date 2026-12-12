@@ -34,12 +34,7 @@ class FollowControllerNode(Node):
 
         self.declare_parameter('lost_hold_s', 2.0)     # lama meneruskan perintah terakhir
         self.declare_parameter('lost_taper_s', 1.0)    # bagian akhir hold yang diturunkan linear ke 0
-        self.declare_parameter('enable_yaw', False)   # False = hanya strafe, tanpa rotasi
-        self.declare_parameter('search_enable', True)
-        self.declare_parameter('search_wait_s', 1.0)
-        self.declare_parameter('search_max_s', 3.0)
-        self.declare_parameter('search_yaw', 0.30)
-        self.declare_parameter('search_edge_offset', 0.40)  
+        self.declare_parameter('enable_yaw', False)    # False = hanya strafe, tanpa rotasi
 
 
         self.lost_hold = self.get_parameter('lost_hold_s').value
@@ -59,14 +54,6 @@ class FollowControllerNode(Node):
         self.offset_bias = self.get_parameter('offset_bias').value
         self.yaw_deadband = self.get_parameter('yaw_deadband').value
         self.back_hyst = self.get_parameter('back_hysteresis_m').value
-
-        self.search_enable = self.get_parameter('search_enable').value
-        self.search_wait = self.get_parameter('search_wait_s').value
-        self.search_max = self.get_parameter('search_max_s').value
-        self.search_yaw = self.get_parameter('search_yaw').value
-        self.search_edge = self.get_parameter('search_edge_offset').value
-        self.last_offset = 0.0
-        self.was_lost = False
 
         self.kp_strafe = 0.5
         self.strafe_deadband = 0.08
@@ -155,8 +142,6 @@ class FollowControllerNode(Node):
         self.filter_ready = False
         self.last_cmd = (0.0, 0.0, 0.0)
         self.last_seen = None
-        self.last_offset = 0.0
-        self.was_lost = False
 
     def control_loop(self):
         cmd = Twist()
@@ -166,10 +151,6 @@ class FollowControllerNode(Node):
         if self.target_locked and self.position is not None and self.position_is_fresh():
             offset_raw = self.position.x - self.offset_bias
             distance = self.position.y
-
-            if self.was_lost:                    # baru ketemu lagi setelah mencari
-                self.filter_ready = False
-                self.was_lost = False
 
             if not self.filter_ready:
                 self.filtered_offset = offset_raw
@@ -188,17 +169,11 @@ class FollowControllerNode(Node):
 
                 self.last_cmd = (cmd.linear.x, cmd.linear.y, cmd.angular.z)
                 self.last_seen = now
-                self.last_offset = self.filtered_offset
                 state = (f'MENGIKUTI (jarak_state={self.distance_state}, '
                         f'strafe={cmd.linear.y:.2f}, yaw={cmd.angular.z:.2f})')
 
         elif self.last_seen is not None:
             age = (now - self.last_seen).nanoseconds * 1e-9
-            search_start = self.lost_hold + self.search_wait
-            search_end = search_start + self.search_max
-            can_search = (self.search_enable
-                        and abs(self.last_offset) > self.search_edge)
-
             if age < self.lost_hold:
                 taper = min(self.lost_taper, self.lost_hold)
                 full_until = self.lost_hold - taper
@@ -207,13 +182,6 @@ class FollowControllerNode(Node):
                 cmd.linear.y = 0.0
                 cmd.angular.z = self.last_cmd[2] * f
                 state = 'HOLD (marker hilang sesaat)'
-            elif can_search and age < search_start:
-                state = 'TUNGGU (marker hilang)'
-            elif can_search and age < search_end:
-                ramp = min(1.0, (age - search_start) / 0.5)      # mulai lembut 0.5 detik
-                cmd.angular.z = -math.copysign(self.search_yaw, self.last_offset) * ramp
-                self.was_lost = True
-                state = 'MENCARI (putar ke sisi terakhir)'
             else:
                 self.reset_tracking()
         else:
@@ -224,7 +192,6 @@ class FollowControllerNode(Node):
         if state != self.last_state:
             self.get_logger().info(f'Status: {state}')
             self.last_state = state
-
 def main(args=None):
     rclpy.init(args=args)
     node = FollowControllerNode()
