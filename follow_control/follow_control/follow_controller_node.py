@@ -22,7 +22,7 @@ class FollowControllerNode(Node):
         self.declare_parameter('strafe_deadband', 0.08)
         self.declare_parameter('max_strafe', 0.20)
 
-        self.declare_parameter('far_threshold_m', 0.5)
+        self.declare_parameter('far_threshold_m', 0.4)
         self.declare_parameter('near_threshold_m', 0.3)
         self.declare_parameter('forward_speed', 0.35)
         self.declare_parameter('backward_speed', 0.2)
